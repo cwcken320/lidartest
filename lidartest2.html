@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>雷達掉落測試記錄</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 12px;
+    }
+    h2 {
+      margin-top: 0;
+    }
+    .row {
+      margin-bottom: 8px;
+    }
+    label {
+      display: inline-block;
+      min-width: 70px;
+      font-size: 14px;
+    }
+    input, select {
+      font-size: 14px;
+      padding: 4px 6px;
+      width: calc(100% - 80px);
+      max-width: 260px;
+    }
+    .buttons {
+      margin: 12px 0;
+      display: flex;
+      gap: 8px;
+    }
+    .buttons button {
+      flex: 1;
+      font-size: 20px;
+      padding: 14px 8px;
+      border: none;
+      border-radius: 6px;
+      color: #fff;
+    }
+    .btn-success {
+      background-color: #2ecc71;
+    }
+    .btn-fail {
+      background-color: #e74c3c;
+    }
+    .btn-export {
+      background-color: #3498db;
+      font-size: 14px;
+      padding: 8px 12px;
+      border-radius: 4px;
+      border: none;
+      color: #fff;
+      margin-bottom: 8px;
+    }
+    .stats {
+      font-size: 14px;
+      margin: 4px 0 10px 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      border: 1px solid #ddd;
+      padding: 4px;
+      text-align: center;
+      word-break: break-all;
+    }
+    th {
+      background-color: #f5f5f5;
+    }
+    .small-btn {
+      font-size: 11px;
+      padding: 2px 4px;
+      margin: 0 2px;
+    }
+  </style>
+</head>
+<body>
+  <h2>雷達掉落測試記錄</h2>
+
+  <div class="row">
+    <label for="session-input">場次</label>
+    <input id="session-input" placeholder="例如 2026-04-13-AM1">
+  </div>
+  <div class="row">
+    <label for="lidar-input">LIDAR</label>
+    <input id="lidar-input" placeholder="例如 LIDAR-A">
+  </div>
+  <div class="row">
+    <label for="location-input">地點</label>
+    <input id="location-input" placeholder="例如 實驗室 A">
+  </div>
+  <div class="row">
+    <label for="note-input">備註</label>
+    <input id="note-input" placeholder="(可留空)">
+  </div>
+
+  <div class="stats">
+    下一次測試編號：<span id="next-id">1</span><br>
+    總測試次數：<span id="total-count">0</span>，
+    成功：<span id="success-count">0</span>，
+    失敗：<span id="fail-count">0</span>，
+    成功率：<span id="success-rate">N/A</span>
+  </div>
+
+  <div class="buttons">
+    <button class="btn-success" id="success-btn">成功</button>
+    <button class="btn-fail" id="fail-btn">失敗</button>
+  </div>
+
+  <button class="btn-export" id="export-btn">匯出 CSV</button>
+
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>時間</th>
+        <th>結果</th>
+        <th>場次</th>
+        <th>LIDAR</th>
+        <th>地點</th>
+        <th>備註</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="records-body"></tbody>
+  </table>
+
+<script>
+  const STORAGE_KEY = 'radar_records_v1';
+
+  let records = [];
+
+  function load() {
+    try {
+      const data = localStorage.getItem(STORAGE_KEY);
+      records = data ? JSON.parse(data) : [];
+    } catch (e) {
+      console.error('load error', e);
+      records = [];
+    }
+    render();
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    } catch (e) {
+      console.error('save error', e);
+      alert('儲存失敗，可能 localStorage 已滿');
+    }
+  }
+
+  function getNowTimeString() {
+    const now = new Date();
+    return now.toTimeString().slice(0, 8); // HH:MM:SS
+  }
+
+  function addRecord(result) {
+    // 簡單防呆：至少提醒一次場次和 LIDAR
+    const session = document.getElementById('session-input').value.trim();
+    const lidar = document.getElementById('lidar-input').value.trim();
+    if (!session || !lidar) {
+      const ok = confirm('場次或 LIDAR 為空，確定要記錄？');
+      if (!ok) return;
+    }
+
+    const locationName = document.getElementById('location-input').value.trim();
+    const note = document.getElementById('note-input').value.trim();
+
+    const id = records.length + 1;
+    const time = getNowTimeString();
+
+    records.push({
+      id,
+      time,
+      result,
+      session,
+      lidar,
+      locationName,
+      note
+    });
+
+    save();
+    render();
+
+    // 可以清掉備註，避免上一筆複製到下一筆
+    document.getElementById('note-input').value = '';
+  }
+
+  function deleteRecord(index) {
+    if (!confirm('確定刪除這筆紀錄？')) return;
+    records.splice(index, 1);
+    // 重新計算 id（讓表格看起來連續）
+    records.forEach((r, i) => r.id = i + 1);
+    save();
+    render();
+  }
+
+  function openEdit(index) {
+    const r = records[index];
+
+    const newResult = prompt('結果 (success / fail)：', r.result) || r.result;
+    const newTime = prompt('時間 (HH:MM:SS)：', r.time) || r.time;
+    const newSession = prompt('場次：', r.session || '') || r.session;
+    const newLidar = prompt('LIDAR：', r.lidar || '') || r.lidar;
+    const newLocation = prompt('地點：', r.locationName || '') || r.locationName;
+    const newNote = prompt('備註：', r.note || '') || r.note;
+
+    records[index] = {
+      ...r,
+      result: newResult,
+      time: newTime,
+      session: newSession,
+      lidar: newLidar,
+      locationName: newLocation,
+      note: newNote
+    };
+
+    save();
+    render();
+  }
+
+  function render() {
+    document.getElementById('next-id').textContent = records.length + 1;
+
+    const total = records.length;
+    const successCount = records.filter(r => r.result === 'success').length;
+    const failCount = total - successCount;
+    const rate = total ? (successCount / total * 100).toFixed(1) + '%' : 'N/A';
+
+    document.getElementById('total-count').textContent = total;
+    document.getElementById('success-count').textContent = successCount;
+    document.getElementById('fail-count').textContent = failCount;
+    document.getElementById('success-rate').textContent = rate;
+
+    const tbody = document.getElementById('records-body');
+    tbody.innerHTML = '';
+
+    records.forEach((r, index) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${r.id}</td>
+        <td>${r.time}</td>
+        <td>${r.result}</td>
+        <td>${r.session || ''}</td>
+        <td>${r.lidar || ''}</td>
+        <td>${r.locationName || ''}</td>
+        <td>${r.note || ''}</td>
+        <td>
+          <button class="small-btn" onclick="openEdit(${index})">編輯</button>
+          <button class="small-btn" onclick="deleteRecord(${index})">刪除</button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function exportCSV() {
+    if (!records.length) {
+      alert('目前沒有任何紀錄');
+      return;
+    }
+
+    let csv = 'id,time,result,session,lidar,location,note\n';
+    records.forEach(r => {
+      const line = [
+        r.id,
+        r.time,
+        r.result,
+        r.session || '',
+        r.lidar || '',
+        r.locationName || '',
+        r.note || ''
+      ].map(v => {
+        const s = String(v).replace(/"/g, '""');
+        return `"${s}"`;
+      }).join(',');
+      csv += line + '\n';
+    });
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'radar_test_records.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  // 綁定按鈕事件
+  document.getElementById('success-btn').addEventListener('click', () => addRecord('success'));
+  document.getElementById('fail-btn').addEventListener('click', () => addRecord('fail'));
+  document.getElementById('export-btn').addEventListener('click', exportCSV);
+
+  load();
+</script>
+</body>
+</html>
